@@ -1,0 +1,798 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Map Editor</title>
+
+  <link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css"/>
+  <script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+  <script src="https://docs.getgrist.com/grist-plugin-api.js"></script>
+
+  <style>
+    html, body, #map {
+      height: 100%;
+      margin: 0;
+      padding: 0;
+    }
+
+    /* ==========================================================
+       PANNEAU DE RECHERCHE
+       ========================================================== */
+
+    .search-panel {
+      position: absolute;
+      bottom: 15px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 1000;
+
+      display: flex;
+      gap: 6px;
+      align-items: center;
+
+      background: white;
+      padding: 7px;
+      border-radius: 8px;
+
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+    }
+
+    .search-panel input {
+      width: 280px;
+      height: 32px;
+      box-sizing: border-box;
+
+      border: 1px solid #bbb;
+      border-radius: 5px;
+      padding: 0 9px;
+
+      font-size: 14px;
+      outline: none;
+    }
+
+    .search-panel input:focus {
+      border-color: #3388ff;
+    }
+
+    .search-panel button {
+      height: 32px;
+      border: none;
+      border-radius: 5px;
+      padding: 0 12px;
+
+      color: white;
+      font-size: 14px;
+      cursor: pointer;
+    }
+
+    #searchButton {
+      background: #3388ff;
+    }
+
+    #searchButton:hover {
+      background: #2674df;
+    }
+
+    #setPositionButton {
+      background: #34a853;
+    }
+
+    #setPositionButton:hover:not(:disabled) {
+      background: #278640;
+    }
+
+    #setPositionButton:disabled {
+      background: #aaa;
+      cursor: not-allowed;
+    }
+
+    /* ==========================================================
+       MESSAGES
+       ========================================================== */
+
+    .message {
+      display: none;
+
+      position: absolute;
+      bottom: 60px;
+      left: 50%;
+      transform: translateX(-50%);
+
+      z-index: 1001;
+
+      color: white;
+      padding: 6px 10px;
+      border-radius: 5px;
+
+      font-size: 13px;
+      white-space: nowrap;
+    }
+
+    #searchError {
+      background: #d93025;
+    }
+
+    #searchSuccess {
+      background: #34a853;
+    }
+
+  </style>
+</head>
+
+<body>
+
+<div id="map"></div>
+
+
+<!-- ==========================================================
+     RECHERCHE DE COORDONNEES
+     ========================================================== -->
+
+<div class="search-panel">
+
+  <input
+    id="coordSearch"
+    type="text"
+    placeholder="Latitude, Longitude ou URL Google Maps"
+  />
+
+  <button id="searchButton">
+    Aller
+  </button>
+
+  <button id="setPositionButton" disabled>
+    Positionner ici
+  </button>
+
+</div>
+
+
+<div id="searchError" class="message">
+  Coordonnées non reconnues
+</div>
+
+<div id="searchSuccess" class="message">
+  Position enregistrée
+</div>
+
+
+<script>
+
+  // ==========================================================
+  // CARTE
+  // ==========================================================
+
+  let map = L.map('map').setView(
+    [48.85, 2.35],
+    5
+  );
+
+
+  L.tileLayer(
+    'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+    {
+      maxZoom: 19
+    }
+  ).addTo(map);
+
+
+  // ==========================================================
+  // VARIABLES
+  // ==========================================================
+
+  let marker = null;
+
+  let currentRecord = null;
+
+  let tableId = null;
+
+  let hasCoords = false;
+
+  // Coordonnées issues de la dernière recherche
+  let searchedCoordinates = null;
+
+
+  // ==========================================================
+  // ELEMENTS HTML
+  // ==========================================================
+
+  const coordSearch =
+    document.getElementById('coordSearch');
+
+  const searchButton =
+    document.getElementById('searchButton');
+
+  const setPositionButton =
+    document.getElementById('setPositionButton');
+
+  const searchError =
+    document.getElementById('searchError');
+
+  const searchSuccess =
+    document.getElementById('searchSuccess');
+
+
+  // ==========================================================
+  // GRIST
+  // ==========================================================
+
+  grist.ready({
+
+    requiredAccess: 'full',
+
+    columns: [
+
+      {
+        name: 'Label',
+        optional: true
+      },
+
+      {
+        name: 'Geometry',
+        type: 'Text',
+        optional: true,
+        description: 'Format WKT: POINT (lon lat)'
+      },
+
+      {
+        name: 'Latitude',
+        type: 'Numeric',
+        optional: true
+      },
+
+      {
+        name: 'Longitude',
+        type: 'Numeric',
+        optional: true
+      }
+
+    ]
+
+  });
+
+
+  // ==========================================================
+  // RECORD GRIST
+  // ==========================================================
+
+  grist.onRecord(function(record) {
+
+    console.log('onRecord');
+
+    if (!record) {
+
+      console.log('no current record');
+
+      return;
+    }
+
+
+    currentRecord = record;
+
+    tableId =
+      grist.getSelectedTableIdSync();
+
+
+    let lat;
+    let lon;
+
+
+    // ========================================================
+    // GEOMETRY EST LA SOURCE DE VERITE
+    // ========================================================
+
+    if (record.Geometry) {
+
+      const match =
+        record.Geometry.match(
+          /POINT\s*\(\s*([-\d.]+)\s+([-\d.]+)\s*\)/i
+        );
+
+
+      console.log(
+        'geom = ' + record.Geometry
+      );
+
+
+      if (match) {
+
+        lon =
+          parseFloat(match[1]);
+
+        lat =
+          parseFloat(match[2]);
+      }
+    }
+
+
+    // ========================================================
+    // AFFICHAGE DU MARQUEUR
+    // ========================================================
+
+    if (
+      Number.isFinite(lat) &&
+      Number.isFinite(lon)
+    ) {
+
+      hasCoords = true;
+
+
+      if (marker) {
+
+        marker.setLatLng(
+          [lat, lon]
+        );
+
+      } else {
+
+        marker =
+          createMarker(lat, lon);
+      }
+
+
+      marker.bindTooltip(
+        String(record.Label ?? "—")
+      );
+
+
+      map.setView(
+        [lat, lon],
+        15
+      );
+
+    } else {
+
+      hasCoords = false;
+
+
+      if (marker) {
+
+        map.removeLayer(marker);
+
+        marker = null;
+      }
+    }
+
+  });
+
+
+  // ==========================================================
+  // CREATION DU MARQUEUR
+  // ==========================================================
+
+  function createMarker(lat, lon) {
+
+    const m =
+      L.marker(
+        [lat, lon],
+        {
+          draggable: true
+        }
+      ).addTo(map);
+
+
+    m.on(
+      'dragend',
+      function(e) {
+
+        const pos =
+          e.target.getLatLng();
+
+
+        updateGrist(
+          pos.lat,
+          pos.lng
+        );
+
+      }
+    );
+
+
+    return m;
+  }
+
+
+  // ==========================================================
+  // CLIC SUR LA CARTE
+  // ==========================================================
+
+  map.on(
+    'click',
+    function(e) {
+
+      // Comportement initial :
+      // on ne crée un point que si le record
+      // n'en possède pas encore.
+
+      if (hasCoords) return;
+
+
+      const lat =
+        e.latlng.lat;
+
+      const lon =
+        e.latlng.lng;
+
+
+      marker =
+        createMarker(lat, lon);
+
+
+      hasCoords = true;
+
+
+      updateGrist(
+        lat,
+        lon
+      );
+
+    }
+  );
+
+
+  // ==========================================================
+  // ECRITURE DANS GRIST
+  // ==========================================================
+
+  // Geometry est la SEULE colonne modifiée.
+  //
+  // Latitude et Longitude sont des colonnes formules
+  // dérivées de Geometry.
+
+  function updateGrist(lat, lon) {
+
+    if (
+      !currentRecord ||
+      !tableId
+    ) {
+      return;
+    }
+
+
+    grist.docApi.applyUserActions([
+
+      [
+        "UpdateRecord",
+
+        tableId,
+
+        currentRecord.id,
+
+        {
+          Geometry:
+            `POINT (${lon} ${lat})`
+        }
+      ]
+
+    ]);
+
+  }
+
+
+  // ==========================================================
+  // PARSING DES COORDONNEES
+  // ==========================================================
+
+  function parseCoordinates(input) {
+
+    input =
+      input.trim();
+
+
+    if (!input) {
+      return null;
+    }
+
+
+    // ----------------------------------------------------------
+    // 1. Coordonnées simples
+    //
+    // 45.9012, 6.1294
+    // 45.9012 6.1294
+    // ----------------------------------------------------------
+
+    const simpleMatch =
+      input.match(
+        /^\s*(-?\d+(?:\.\d+)?)\s*[,;\s]\s*(-?\d+(?:\.\d+)?)\s*$/
+      );
+
+
+    if (simpleMatch) {
+
+      const lat =
+        parseFloat(simpleMatch[1]);
+
+      const lon =
+        parseFloat(simpleMatch[2]);
+
+
+      if (
+        lat >= -90 &&
+        lat <= 90 &&
+        lon >= -180 &&
+        lon <= 180
+      ) {
+
+        return {
+          lat: lat,
+          lon: lon
+        };
+
+      }
+
+    }
+
+
+    // ----------------------------------------------------------
+    // 2. URL Google Maps
+    //
+    // https://www.google.com/maps/@45.9012,6.1294,15z
+    //
+    // https://www.google.com/maps?q=45.9012,6.1294
+    // ----------------------------------------------------------
+
+    const urlMatch =
+      input.match(
+        /(?:@|[?&](?:q|query|ll)=)(-?\d+(?:\.\d+)?)[,\s]+(-?\d+(?:\.\d+)?)/i
+      );
+
+
+    if (urlMatch) {
+
+      const lat =
+        parseFloat(urlMatch[1]);
+
+      const lon =
+        parseFloat(urlMatch[2]);
+
+
+      if (
+        lat >= -90 &&
+        lat <= 90 &&
+        lon >= -180 &&
+        lon <= 180
+      ) {
+
+        return {
+          lat: lat,
+          lon: lon
+        };
+
+      }
+
+    }
+
+
+    // ----------------------------------------------------------
+    // 3. Dernier recours :
+    // deux nombres quelconques dans le texte
+    // ----------------------------------------------------------
+
+    const numbers =
+      input.match(
+        /-?\d+(?:\.\d+)?/g
+      );
+
+
+    if (
+      numbers &&
+      numbers.length >= 2
+    ) {
+
+      const lat =
+        parseFloat(numbers[0]);
+
+      const lon =
+        parseFloat(numbers[1]);
+
+
+      if (
+        lat >= -90 &&
+        lat <= 90 &&
+        lon >= -180 &&
+        lon <= 180
+      ) {
+
+        return {
+          lat: lat,
+          lon: lon
+        };
+
+      }
+
+    }
+
+
+    return null;
+  }
+
+
+  // ==========================================================
+  // BOUTON "ALLER"
+  // ==========================================================
+
+  function searchCoordinates() {
+
+    const input =
+      coordSearch.value;
+
+
+    const coords =
+      parseCoordinates(input);
+
+
+    if (!coords) {
+
+      searchedCoordinates =
+        null;
+
+      setPositionButton.disabled =
+        true;
+
+
+      showMessage(
+        searchError,
+        2500
+      );
+
+
+      return;
+    }
+
+
+    searchedCoordinates =
+      coords;
+
+
+    setPositionButton.disabled =
+      false;
+
+
+    // Recherche = navigation uniquement.
+    // Aucune modification de Grist.
+
+    map.setView(
+      [
+        coords.lat,
+        coords.lon
+      ],
+      16
+    );
+
+  }
+
+
+  // ==========================================================
+  // BOUTON "POSITIONNER ICI"
+  // ==========================================================
+
+  function setSearchedPosition() {
+
+    if (!searchedCoordinates) {
+      return;
+    }
+
+
+    const lat =
+      searchedCoordinates.lat;
+
+    const lon =
+      searchedCoordinates.lon;
+
+
+    // ----------------------------------------------------------
+    // Création ou déplacement du marqueur
+    // ----------------------------------------------------------
+
+    if (marker) {
+
+      marker.setLatLng(
+        [lat, lon]
+      );
+
+    } else {
+
+      marker =
+        createMarker(
+          lat,
+          lon
+        );
+    }
+
+
+    hasCoords = true;
+
+
+    // ----------------------------------------------------------
+    // Ecriture dans Geometry
+    // ----------------------------------------------------------
+
+    updateGrist(
+      lat,
+      lon
+    );
+
+
+    // ----------------------------------------------------------
+    // Centrage
+    // ----------------------------------------------------------
+
+    map.setView(
+      [lat, lon],
+      16
+    );
+
+
+    // ----------------------------------------------------------
+    // Confirmation
+    // ----------------------------------------------------------
+
+    showMessage(
+      searchSuccess,
+      2000
+    );
+
+  }
+
+
+  // ==========================================================
+  // AFFICHAGE DES MESSAGES
+  // ==========================================================
+
+  function showMessage(element, duration) {
+
+    element.style.display =
+      'block';
+
+
+    setTimeout(
+      function() {
+
+        element.style.display =
+          'none';
+
+      },
+      duration
+    );
+
+  }
+
+
+  // ==========================================================
+  // EVENEMENTS
+  // ==========================================================
+
+  searchButton.addEventListener(
+    'click',
+    searchCoordinates
+  );
+
+
+  setPositionButton.addEventListener(
+    'click',
+    setSearchedPosition
+  );
+
+
+  // ==========================================================
+  // TOUCHE ENTREE
+  // ==========================================================
+
+  coordSearch.addEventListener(
+    'keydown',
+    function(e) {
+
+      if (e.key === 'Enter') {
+
+        e.preventDefault();
+
+        searchCoordinates();
+      }
+
+    }
+  );
+
+</script>
+
+</body>
+</html>
