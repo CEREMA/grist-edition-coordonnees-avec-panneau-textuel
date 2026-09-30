@@ -133,7 +133,7 @@
   <input
     id="coordSearch"
     type="text"
-    placeholder="Latitude, Longitude ou URL Google Maps"
+    placeholder="Latitude, Longitude"
   />
 
   <button id="searchButton">
@@ -523,48 +523,9 @@
     }
 
 
-    // ----------------------------------------------------------
-    // 2. URL Google Maps
-    //
-    // https://www.google.com/maps/@45.9012,6.1294,15z
-    //
-    // https://www.google.com/maps?q=45.9012,6.1294
-    // ----------------------------------------------------------
-
-    const urlMatch =
-      input.match(
-        /(?:@|[?&](?:q|query|ll)=)(-?\d+(?:\.\d+)?)[,\s]+(-?\d+(?:\.\d+)?)/i
-      );
-
-
-    if (urlMatch) {
-
-      const lat =
-        parseFloat(urlMatch[1]);
-
-      const lon =
-        parseFloat(urlMatch[2]);
-
-
-      if (
-        lat >= -90 &&
-        lat <= 90 &&
-        lon >= -180 &&
-        lon <= 180
-      ) {
-
-        return {
-          lat: lat,
-          lon: lon
-        };
-
-      }
-
-    }
-
 
     // ----------------------------------------------------------
-    // 3. Dernier recours :
+    // 2. Dernier recours :
     // deux nombres quelconques dans le texte
     // ----------------------------------------------------------
 
